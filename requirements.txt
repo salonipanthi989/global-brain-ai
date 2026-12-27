@@ -1,0 +1,4 @@
+google-genai
+supabase
+duckduckgo-search
+gradio
