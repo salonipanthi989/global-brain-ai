@@ -17,7 +17,7 @@ def chat(msg, history):
 
     try:
         res = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=msg,
             config=types.GenerateContentConfig(
                 system_instruction=f"Tum ek insani dimag jaisa smart Global AI Companion ho. User ka naam Saloni hai. Purani baatein: {context}"
