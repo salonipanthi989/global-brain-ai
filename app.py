@@ -70,7 +70,7 @@ def update_user_identity(user_id: str, user_text: str):
     Agar sirf jaankari hai toh: INFO: <jaankari>
     Agar kuch nahi hai toh sirf likho: NONE
     """
-    res = gemini_client.models.generate_content(model="gemini-2.5-flash-lite", contents=check_prompt).text.strip()
+    res = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=check_prompt).text.strip()
     if res != "NONE":
         existing = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute().data[0]
         updates = {}
@@ -144,7 +144,7 @@ async def chat_endpoint(
         
         Nirdesh: User jis bhasha mein baat kare usi mein jawab do. Agar user pehli baar aaya hai toh uska naam zaroor poochho.
         """
-        ai_reply = gemini_client.models.generate_content(model="gemini-2.5-flash-lite", contents=prompt).text
+        ai_reply = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt).text
 
         # Step 5: Memory aur User Pehchan update karna
         supabase.table("chat_memory").insert([
