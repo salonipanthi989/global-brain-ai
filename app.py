@@ -1,4 +1,5 @@
 import OS
+import uuid
 import edge_tts
 import speech_recognition as sr
 from pydub import AudioSegment
