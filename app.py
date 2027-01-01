@@ -158,7 +158,9 @@ async def chat_endpoint(
         "reply_text": ai_reply,
         "audio_url": f"/audio/{os.path.basename(audio_path)}"
     }
-
+@app.get("/")
+def home():
+    return {"status": "Global Brain AI Live Hai! Test karne ke liye /docs par jayein."}
 @app.get("/audio/{filename}")
 async def get_audio(filename: str):
     return FileResponse(f"audio_files/{filename}", media_type="audio/mpeg")
