@@ -97,67 +97,73 @@ async def text_to_speech(text: str) -> str:
 
 @app.post("/chat")
 async def chat_endpoint(
-    user_id: str = Form(...),          # User ka email ya unique ID
-    message: str = Form(None),         # Agar type kiya ho
-    use_search: bool = Form(False),    # Internet search on/off
-    audio: UploadFile = File(None)     # Agar bol kar bheja ho
+    user_id: str = Form(...),
+    message: str = Form(None),
+    use_search: bool = Form(False),
+    audio: UploadFile = File(None)
 ):
-    # Step 1: Agar audio aaya hai toh Speech-to-Text se text banayein
-    if audio:
-        temp_path = f"audio_files/temp_{uuid.uuid4()}"
-        with open(temp_path, "wb") as f:
-            f.write(await audio.read())
-        user_text = speech_to_text(temp_path)
-        os.remove(temp_path)
+    try:
+        # Step 1: Agar audio aaya hai (aur khali file nahi hai) toh Speech-to-Text chalayein
+        if audio and audio.filename:
+            temp_path = f"audio_files/temp_{uuid.uuid4()}"
+            with open(temp_path, "wb") as f:
+                f.write(await audio.read())
+            user_text = speech_to_text(temp_path)
+            os.remove(temp_path)
+            if not user_text:
+                return {"error": "Aawaz saaf sunai nahi di, kripya dobara bolein."}
+        else:
+            user_text = message
+
         if not user_text:
-            return {"error": "Aawaz saaf sunai nahi di, kripya dobara bolein."}
-    else:
-        user_text = message
+            return {"error": "Kripya koi message likhein ya audio bhejein."}
 
-    # Step 2: User ko pehchanein aur purani memory nikalen
-    user_identity = get_or_create_user(user_id)
-    past_chats = (
-        supabase.table("chat_memory")
-        .select("role, content")
-        .eq("user_id", user_id)
-        .order("id", desc=True)
-        .limit(6)
-        .execute()
-    )
-    history = "\n".join([f"{m['role']}: {m['content']}" for m in reversed(past_chats.data)])
+        # Step 2: User ko pehchanein aur purani memory nikalen
+        user_identity = get_or_create_user(user_id)
+        past_chats = (
+            supabase.table("chat_memory")
+            .select("role, content")
+            .eq("user_id", user_id)
+            .order("id", desc=True)
+            .limit(6)
+            .execute()
+        )
+        history = "\n".join([f"{m['role']}: {m['content']}" for m in reversed(past_chats.data)])
 
-    # Step 3: Web Search (ab bol kar pooche gaye sawal par bhi search chalega)
-    search_data = f"\nInternet Search Results:\n{web_search(user_text)}\n" if use_search else ""
+        # Step 3: Web Search
+        search_data = f"\nInternet Search Results:\n{web_search(user_text)}\n" if use_search else ""
 
-    # Step 4: Gemini Brain se jawab lena
-    prompt = f"""
-    Tum ek personal AI assistant ho.
-    User Pehchan: {user_identity}
-    Purani Baatein:
-    {history}
-    {search_data}
-    User ne kaha: {user_text}
-    
-    Nirdesh: User jis bhasha mein baat kare usi mein jawab do. Agar user pehli baar aaya hai toh uska naam zaroor poochho.
-    """
-    ai_reply = gemini_client.models.generate_content(model="gemini-2.5-flash", contents=prompt).text
+        # Step 4: Gemini Brain
+        prompt = f"""
+        Tum ek personal AI assistant ho.
+        User Pehchan: {user_identity}
+        Purani Baatein:
+        {history}
+        {search_data}
+        User ne kaha: {user_text}
+        
+        Nirdesh: User jis bhasha mein baat kare usi mein jawab do. Agar user pehli baar aaya hai toh uska naam zaroor poochho.
+        """
+        ai_reply = gemini_client.models.generate_content(model="gemini-2.5-flash", contents=prompt).text
 
-    # Step 5: Memory aur User Pehchan ko database mein update karna
-    supabase.table("chat_memory").insert([
-        {"user_id": user_id, "role": "User", "content": user_text},
-        {"user_id": user_id, "role": "AI", "content": ai_reply}
-    ]).execute()
-    update_user_identity(user_id, user_text)
+        # Step 5: Memory aur User Pehchan update karna
+        supabase.table("chat_memory").insert([
+            {"user_id": user_id, "role": "User", "content": user_text},
+            {"user_id": user_id, "role": "AI", "content": ai_reply}
+        ]).execute()
+        update_user_identity(user_id, user_text)
 
-    # Step 6: Edge-TTS se Audio banana
-    audio_path = await text_to_speech(ai_reply)
+        # Step 6: Edge-TTS se Audio banana
+        audio_path = await text_to_speech(ai_reply)
 
-    return {
-        "recognized_speech": user_text,
-        "user_identity": user_identity,
-        "reply_text": ai_reply,
-        "audio_url": f"/audio/{os.path.basename(audio_path)}"
-    }
+        return {
+            "recognized_speech": user_text,
+            "user_identity": user_identity,
+            "reply_text": ai_reply,
+            "audio_url": f"/audio/{os.path.basename(audio_path)}"
+        }
+    except Exception as e:
+        return {"error_details": str(e)}
 @app.get("/")
 def home():
     return {"status": "Global Brain AI Live Hai! Test karne ke liye /docs par jayein."}
