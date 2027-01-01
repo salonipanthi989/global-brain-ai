@@ -1,6 +1,8 @@
 import os
 import uuid
 import edge_tts
+import speech_recognition as sr
+from pydub import AudioSegment
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from dotenv import load_dotenv
@@ -11,74 +13,109 @@ from langdetect import detect
 
 load_dotenv()
 
-app = FastAPI(title="Unified AI - Week 1 & 2 (Voice + Memory + User Identity)")
+app = FastAPI(title="Unified AI - Exact Week 1 & 2")
 
 gemini_client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 supabase: Client = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 
 os.makedirs("audio_files", exist_ok=True)
 
-# Bhasha ke hisaab se Edge-TTS ki natural aawazein
 VOICE_MAP = {
-    "hi": "hi-IN-SwaraNeural",      # Hindi
-    "en": "en-IN-NeerjaNeural",     # Indian English
-    "ur": "ur-PK-UzmaNeural",       # Urdu
-    "mr": "mr-IN-AarohiNeural",     # Marathi
-    "bn": "bn-IN-TanishaaNeural",   # Bengali
-    "es": "es-ES-ElviraNeural",     # Spanish
+    "hi": "hi-IN-SwaraNeural",
+    "en": "en-IN-NeerjaNeural",
+    "ur": "ur-PK-UzmaNeural",
+    "mr": "mr-IN-AarohiNeural",
+    "bn": "bn-IN-TanishaaNeural",
 }
 
+def speech_to_text(audio_path: str) -> str:
+    """1. Audio ko pehle Text mein badalna (Speech-to-Text)"""
+    wav_path = audio_path + ".wav"
+    AudioSegment.from_file(audio_path).export(wav_path, format="wav")
+    
+    recognizer = sr.Recognizer()
+    with sr.AudioFile(wav_path) as source:
+        audio_data = recognizer.record(source)
+        try:
+            # Hindi aur English dono samajhne ke liye hi-IN
+            text = recognizer.recognize_google(audio_data, language="hi-IN")
+        except Exception:
+            text = ""
+    
+    if os.path.exists(wav_path):
+        os.remove(wav_path)
+    return text
+
 def web_search(query: str) -> str:
+    """2. Internet Search"""
     results = DDGS().text(query, max_results=3)
     return "\n".join([f"- {r['title']}: {r['body']}" for r in results])
 
-def get_user_profile(user_id: str) -> str:
-    """Supabase se user ki pehchan aur profile nikalna"""
-    res = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute()
+def get_or_create_user(user_email_or_id: str) -> str:
+    """3. User ko pehchanne aur uski purani profile nikalne ke liye"""
+    res = supabase.table("user_profiles").select("*").eq("user_id", user_email_or_id).execute()
     if res.data:
         user = res.data[0]
-        return f"User Name: {user.get('name', 'Unknown')}, Details: {user.get('details', 'None')}"
-    return "Naya User (Abhi naam ya details pata nahi hain)"
+        return f"Pehchana hua User -> Naam: {user.get('name', 'Pata nahi')}, Jaankari: {user.get('details', 'Kuch nahi')}"
+    else:
+        supabase.table("user_profiles").insert({"user_id": user_email_or_id, "name": "Naya Dost", "details": ""}).execute()
+        return "Bilkul Naya User (Pehli baar aaya hai, iska naam pooch kar save karo)"
 
-def update_user_profile(user_id: str, conversation: str):
-    """Agar user ne apna naam ya koi khas baat batayi hai toh use save karna"""
-    prompt = f"""
-    Is baat-cheet se dekho kya user ne apna naam, shehar, ya koi pasand batayi hai?
-    Agar haan, toh sirf short summary likho (jaise: Naam: Rahul, Shehar: Bhopal). Agar kuch naya nahi bataya toh sirf 'NONE' likho.
-    Baat-cheet: {conversation}
+def update_user_identity(user_id: str, user_text: str):
+    """Agar user apna naam ya koi khas baat bataye toh profile update karna"""
+    check_prompt = f"""
+    User ne kaha: "{user_text}"
+    Kya ismein user ka naam ya koi personal jaankari (shehar, kaam, pasand) hai? 
+    Agar naam hai toh format do: NAME: <naam> | INFO: <baaki jaankari>
+    Agar sirf jaankari hai toh: INFO: <jaankari>
+    Agar kuch nahi hai toh sirf likho: NONE
     """
-    res = gemini_client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-    info = res.text.strip()
-    if info != "NONE":
-        existing = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute()
-        if existing.data:
-            old_details = existing.data[0].get("details", "")
-            supabase.table("user_profiles").update({"details": f"{old_details} | {info}"}).eq("user_id", user_id).execute()
-        else:
-            supabase.table("user_profiles").insert({"user_id": user_id, "details": info}).execute()
+    res = gemini_client.models.generate_content(model="gemini-2.5-flash", contents=check_prompt).text.strip()
+    if res != "NONE":
+        existing = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute().data[0]
+        updates = {}
+        if "NAME:" in res:
+            name_part = res.split("NAME:")[1].split("|")[0].strip()
+            updates["name"] = name_part
+        if "INFO:" in res:
+            info_part = res.split("INFO:")[1].strip()
+            old_info = existing.get("details", "")
+            updates["details"] = f"{old_info}, {info_part}".strip(", ")
+        if updates:
+            supabase.table("user_profiles").update(updates).eq("user_id", user_id).execute()
 
 async def text_to_speech(text: str) -> str:
-    """Jawab ki bhasha pehchan kar usme MP3 audio banana"""
+    """4. Jawab ko usi bhasha ki aawaz mein badalna (Edge-TTS)"""
     try:
         lang = detect(text)
-    except:
+    except Exception:
         lang = "hi"
-    
     voice = VOICE_MAP.get(lang, "hi-IN-SwaraNeural")
     filename = f"audio_files/{uuid.uuid4()}.mp3"
-    communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(filename)
+    await edge_tts.Communicate(text, voice).save(filename)
     return filename
 
-@app.post("/interact")
-async def unified_interact(
-    user_id: str = Form(...),
-    message: str = Form(None),
-    use_search: bool = Form(False),
-    audio: UploadFile = File(None)
+@app.post("/chat")
+async def chat_endpoint(
+    user_id: str = Form(...),          # User ka email ya unique ID
+    message: str = Form(None),         # Agar type kiya ho
+    use_search: bool = Form(False),    # Internet search on/off
+    audio: UploadFile = File(None)     # Agar bol kar bheja ho
 ):
-    # 1. User ki pehchan aur purani baatein (Memory) load karna
-    user_identity = get_user_profile(user_id)
+    # Step 1: Agar audio aaya hai toh Speech-to-Text se text banayein
+    if audio:
+        temp_path = f"audio_files/temp_{uuid.uuid4()}"
+        with open(temp_path, "wb") as f:
+            f.write(await audio.read())
+        user_text = speech_to_text(temp_path)
+        os.remove(temp_path)
+        if not user_text:
+            return {"error": "Aawaz saaf sunai nahi di, kripya dobara bolein."}
+    else:
+        user_text = message
+
+    # Step 2: User ko pehchanein aur purani memory nikalen
+    user_identity = get_or_create_user(user_id)
     past_chats = (
         supabase.table("chat_memory")
         .select("role, content")
@@ -89,62 +126,39 @@ async def unified_interact(
     )
     history = "\n".join([f"{m['role']}: {m['content']}" for m in reversed(past_chats.data)])
 
-    # 2. Input prepare karna (Text ya Voice Audio)
-    contents = []
-    user_text_for_db = message or "[Voice Message]"
+    # Step 3: Web Search (ab bol kar pooche gaye sawal par bhi search chalega)
+    search_data = f"\nInternet Search Results:\n{web_search(user_text)}\n" if use_search else ""
 
-    if audio:
-        temp_audio_path = f"audio_files/in_{uuid.uuid4()}.wav"
-        with open(temp_audio_path, "wb") as f:
-            f.write(await audio.read())
-        uploaded_audio = gemini_client.files.upload(file=temp_audio_path)
-        contents.append(uploaded_audio)
-        os.remove(temp_audio_path)
-
-    # 3. Web Search (agar text message hai aur search on hai)
-    search_context = ""
-    if use_search and message:
-        search_context = f"\nInternet Search Results:\n{web_search(message)}\n"
-
-    # 4. Master Prompt (Identity + Memory + Multilingual Instruction)
-    system_prompt = f"""
-    Tum ek smart, friendly aur multilingual AI assistant ho.
-    - User ki Pehchan: {user_identity}
-    - Agar user naya hai toh pyaar se uska naam pooch sakte ho. Agar pehle se jaante ho toh uske naam se baat karo.
-    - User jis bhasha mein (Hindi, English, Hinglish, Marathi, Urdu, etc.) baat kare, bilkul usi bhasha mein jawab do.
-    
+    # Step 4: Gemini Brain se jawab lena
+    prompt = f"""
+    Tum ek personal AI assistant ho.
+    User Pehchan: {user_identity}
     Purani Baatein:
     {history}
-    {search_context}
-    User ka naya message: {message if message else 'Audio sun kar jawab do'}
+    {search_data}
+    User ne kaha: {user_text}
+    
+    Nirdesh: User jis bhasha mein baat kare usi mein jawab do. Agar user pehli baar aaya hai toh uska naam zaroor poochho.
     """
-    contents.append(system_prompt)
+    ai_reply = gemini_client.models.generate_content(model="gemini-2.5-flash", contents=prompt).text
 
-    # 5. Gemini se jawab lena
-    response = gemini_client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=contents,
-    )
-    ai_reply = response.text
-
-    # 6. Memory aur User Profile update karna
+    # Step 5: Memory aur User Pehchan ko database mein update karna
     supabase.table("chat_memory").insert([
-        {"user_id": user_id, "role": "User", "content": user_text_for_db},
+        {"user_id": user_id, "role": "User", "content": user_text},
         {"user_id": user_id, "role": "AI", "content": ai_reply}
     ]).execute()
-    
-    update_user_profile(user_id, f"User: {user_text_for_db} | AI: {ai_reply}")
+    update_user_identity(user_id, user_text)
 
-    # 7. Jawab ko Voice (MP3) mein badalna
-    audio_file_path = await text_to_speech(ai_reply)
+    # Step 6: Edge-TTS se Audio banana
+    audio_path = await text_to_speech(ai_reply)
 
     return {
+        "recognized_speech": user_text,
         "user_identity": user_identity,
         "reply_text": ai_reply,
-        "audio_url": f"/get-audio/{os.path.basename(audio_file_path)}"
+        "audio_url": f"/audio/{os.path.basename(audio_path)}"
     }
 
-@app.get("/get-audio/{filename}")
+@app.get("/audio/{filename}")
 async def get_audio(filename: str):
-    """Frontend par audio play karne ke liye endpoint"""
     return FileResponse(f"audio_files/{filename}", media_type="audio/mpeg")
