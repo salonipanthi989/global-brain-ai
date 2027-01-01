@@ -1,4 +1,4 @@
-import OS
+import os
 import uuid
 import edge_tts
 import speech_recognition as sr
