@@ -1,5 +1,9 @@
+fastapi
+uvicorn
 google-genai
 supabase
+python-dotenv
 duckduckgo-search
-gradio
 edge-tts
+python-multipart
+langdetect
