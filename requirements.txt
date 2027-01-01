@@ -4,6 +4,8 @@ google-genai
 supabase
 python-dotenv
 duckduckgo-search
+SpeechRecognition
+pydub
 edge-tts
 python-multipart
 langdetect
