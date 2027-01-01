@@ -261,7 +261,11 @@ with gr.Blocks(title="Global Human-Brain AI") as demo:
         with gr.Row():
             account_label = gr.Markdown()
             logout_btn = gr.Button("Sign out", size="sm")
-        chatbot = gr.Chatbot(label="Conversation", type="messages", height=430)
+        chatbot = gr.Chatbot(
+            label="Conversation", 
+            type="messages",
+            height=450
+        )
         message_box = gr.Textbox(
             label="Message",
             placeholder="Type in Hindi or English…",
