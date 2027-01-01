@@ -162,3 +162,8 @@ async def chat_endpoint(
 @app.get("/audio/{filename}")
 async def get_audio(filename: str):
     return FileResponse(f"audio_files/{filename}", media_type="audio/mpeg")
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.environ.get("PORT", 10000))
+    uvicorn.run(app, host="0.0.0.0", port=port)
