@@ -284,6 +284,20 @@ async def unified_brain_chat(
             "reply": reply_text,
             "audio_url": f"/{audio_file}"
         }
+        # --- FRONTEND (HTML) और SERVER START ---
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_frontend():
+    """आपका HTML पेज खोलने के लिए"""
+    if os.path.exists("index.html"):
+        with open("index.html", "r", encoding="utf-8") as f:
+            return f.read()
+    return "<h1>Global Human-Brain AI is Live!</h1>"
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run("app:app", host="0.0.0.0", port=port)
 
     except Exception as e:
         print(f"Critical Chat Error: {e}")
