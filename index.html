@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Global Human-Brain AI</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #0b192c; color: #e2e8f0; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* Sidebar */
+        .sidebar { width: 290px; background-color: #112240; padding: 20px; display: flex; flex-direction: column; border-right: 1px solid #1e3a5f; }
+        .brand { font-size: 22px; font-weight: bold; color: #38bdf8; display: flex; align-items: center; gap: 10px; margin-bottom: 25px; }
+        .label { font-size: 12px; color: #94a3b8; margin-bottom: 6px; display: block; }
+        .email-input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #233554; background: #0a192f; color: #fff; margin-bottom: 18px; outline: none; }
+        .toggle-row { display: flex; align-items: center; gap: 10px; background: #172a46; padding: 12px; border-radius: 8px; margin-bottom: 20px; cursor: pointer; }
+        .toggle-row input { width: 18px; height: 18px; accent-color: #38bdf8; cursor: pointer; }
+        
+        .reminders-box { flex: 1; background: #0a192f; border-radius: 10px; padding: 15px; overflow-y: auto; border: 1px solid #1e3a5f; }
+        .reminders-title { font-size: 15px; font-weight: bold; color: #fbbf24; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
+        .reminder-item { background: #172a46; padding: 10px; border-radius: 6px; margin-bottom: 8px; font-size: 13px; border-left: 3px solid #38bdf8; }
+        .reminder-time { font-size: 11px; color: #94a3b8; display: block; margin-top: 4px; }
+
+        /* Main Chat Area */
+        .main { flex: 1; display: flex; flex-direction: column; background-color: #0d1f36; }
+        .chat-box { flex: 1; padding: 25px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
+        .msg { max-width: 75%; padding: 14px 18px; border-radius: 14px; line-height: 1.5; font-size: 15px; word-wrap: break-word; }
+        .user-msg { align-self: flex-end; background: #0284c7; color: #fff; border-bottom-right-radius: 4px; }
+        .ai-msg { align-self: flex-start; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-bottom-left-radius: 4px; }
+        .msg img { max-width: 220px; border-radius: 8px; display: block; margin-bottom: 8px; }
+        .typing { font-style: italic; color: #94a3b8; font-size: 13px; }
+
+        /* Input Area */
+        .preview-bar { padding: 8px 25px; background: #112240; display: none; align-items: center; gap: 10px; font-size: 13px; color: #38bdf8; }
+        .input-area { padding: 16px 25px; background: #112240; border-top: 1px solid #1e3a5f; display: flex; gap: 10px; align-items: center; }
+        .text-input { flex: 1; padding: 14px; border-radius: 10px; border: 1px solid #233554; background: #0a192f; color: #fff; font-size: 15px; outline: none; }
+        .btn { padding: 12px 16px; border: none; border-radius: 10px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.2s; display: flex; align-items: center; justify-content: center; }
+        .btn-photo { background: #334155; color: #fff; }
+        .btn-photo:hover { background: #475569; }
+        .btn-mic { background: #10b981; color: #fff; }
+        .btn-mic.recording { background: #ef4444; animation: pulse 1s infinite; }
+        .btn-send { background: #38bdf8; color: #0f172a; padding: 12px 22px; }
+        .btn-send:hover { background: #0ea5e9; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        @media (max-width: 768px) {
+            body { flex-direction: column; }
+            .sidebar { width: 100%; height: auto; max-height: 35vh; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Sidebar -->
+    <div class="sidebar">
+        <div class="brand">🧠 Global Brain AI</div>
+        
+        <label class="label">User Email / ID:</label>
+        <input type="text" id="userEmail" class="email-input" value="salonipanthi989@gmail.com" onchange="loadCheckin()">
+
+        <label class="toggle-row">
+            <input type="checkbox" id="webSearchToggle" checked>
+            <span>🌐 Live Web Search</span>
+        </label>
+
+        <div class="reminders-box">
+            <div class="reminders-title">📌 Active Reminders</div>
+            <div id="remindersList">Koi pending reminder nahi hai.</div>
+        </div>
+    </div>
+
+    <!-- Main Chat -->
+    <div class="main">
+        <div class="chat-box" id="chatBox"></div>
+        
+        <div class="preview-bar" id="previewBar">
+            <span id="fileName">Photo selected</span>
+            <button onclick="clearImage()" style="background:none;border:none;color:#ef4444;cursor:pointer;font-weight:bold;">✖ Remove</button>
+        </div>
+
+        <div class="input-area">
+            <input type="file" id="imageInput" accept="image/*" style="display:none" onchange="previewImage()">
+            <button class="btn btn-photo" onclick="document.getElementById('imageInput').click()" title="Photo bhejein">📷</button>
+            <input type="text" id="messageInput" class="text-input" placeholder="Apna message likhein ya Mic dabayein..." onkeypress="if(event.key==='Enter') sendMessage()">
+            <button class="btn btn-mic" id="micBtn" onclick="toggleVoice()" title="Bolkar baat karein">🎤 Mic</button>
+            <button class="btn btn-send" onclick="sendMessage()">Send</button>
+        </div>
+    </div>
+
+    <audio id="aiAudio" style="display:none;"></audio>
+
+    <script>
+        const chatBox = document.getElementById("chatBox");
+        const messageInput = document.getElementById("messageInput");
+        const imageInput = document.getElementById("imageInput");
+        const aiAudio = document.getElementById("aiAudio");
+
+        function addMessage(text, sender, imgUrl = null) {
+            const div = document.createElement("div");
+            div.className = `msg ${sender === 'user' ? 'user-msg' : 'ai-msg'}`;
+            if (imgUrl) {
+                const img = document.createElement("img");
+                img.src = imgUrl;
+                div.appendChild(img);
+            }
+            const p = document.createElement("div");
+            p.innerText = text;
+            div.appendChild(p);
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function playAudio(url) {
+            if (!url) return;
+            const filename = url.split("/").pop();
+            aiAudio.src = `/audio/${filename}`;
+            aiAudio.play().catch(e => console.log("Audio autoplay blocked:", e));
+        }
+
+        // App khulte hi Welcome aur Reminders load karein
+        async function loadCheckin() {
+            const userId = document.getElementById("userEmail").value.trim() || "guest_user";
+            try {
+                const res = await fetch(`/checkin/${encodeURIComponent(userId)}`);
+                const data = await res.json();
+                if (data.greeting) {
+                    addMessage(data.greeting, "ai");
+                    playAudio(data.audio_url);
+                }
+                const remList = document.getElementById("remindersList");
+                if (data.reminders && data.reminders.length > 0) {
+                    remList.innerHTML = data.reminders.map(r => 
+                        `<div class="reminder-item">✅ ${r.task}<span class="reminder-time">⏰ ${r.due_time}</span></div>`
+                    ).join("");
+                } else {
+                    remList.innerHTML = "Koi pending reminder nahi hai.";
+                }
+            } catch (err) {
+                addMessage("Namaste! Global Human-Brain AI taiyar hai. Bataiye main aapki kya madad kar sakta hoon?", "ai");
+            }
+        }
+
+        function previewImage() {
+            if (imageInput.files.length > 0) {
+                document.getElementById("previewBar").style.display = "flex";
+                document.getElementById("fileName").innerText = "📷 " + imageInput.files[0].name;
+            }
+        }
+
+        function clearImage() {
+            imageInput.value = "";
+            document.getElementById("previewBar").style.display = "none";
+        }
+
+        // Message / Photo / Web Search bhejna
+        async function sendMessage() {
+            const text = messageInput.value.trim();
+            const file = imageInput.files[0];
+            if (!text && !file) return;
+
+            const userId = document.getElementById("userEmail").value.trim() || "guest_user";
+            const useSearch = document.getElementById("webSearchToggle").checked;
+
+            let localImgUrl = file ? URL.createObjectURL(file) : null;
+            addMessage(text || "📷 Photo bheji gayi", "user", localImgUrl);
+
+            messageInput.value = "";
+            clearImage();
+
+            const typingDiv = document.createElement("div");
+            typingDiv.className = "typing";
+            typingDiv.innerText = "🧠 Global Brain soch raha hai...";
+            chatBox.appendChild(typingDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            const formData = new FormData();
+            formData.append("user_id", userId);
+            if (text) formData.append("message", text);
+            formData.append("use_search", useSearch);
+            if (file) formData.append("image", file);
+
+            try {
+                const res = await fetch("/chat", { method: "POST", body: formData });
+                const data = await res.json();
+                typingDiv.remove();
+
+                if (data.reply) {
+                    addMessage(data.reply, "ai");
+                    playAudio(data.audio_url);
+                }
+            } catch (err) {
+                typingDiv.remove();
+                addMessage("Network error aaya hai, kripya dobara koshish karein.", "ai");
+            }
+        }
+
+        // Voice Mic (Web Speech API - Hinglish Support)
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition;
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = "hi-IN";
+            recognition.onstart = () => document.getElementById("micBtn").classList.add("recording");
+            recognition.onend = () => document.getElementById("micBtn").classList.remove("recording");
+            recognition.onresult = (event) => {
+                messageInput.value = event.results[0][0].transcript;
+                sendMessage();
+            };
+        }
+
+        function toggleVoice() {
+            if (!recognition) {
+                alert("Aapke browser mein voice recognition support nahi hai, kripya Chrome use karein.");
+                return;
+            }
+            recognition.start();
+        }
+
+        window.onload = loadCheckin;
+    </script>
+</body>
+</html>
