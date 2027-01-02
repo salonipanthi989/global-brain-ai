@@ -1,7 +1,7 @@
 import os
 import uuid
 import json
-import time
+import asyncio
 import edge_tts
 import speech_recognition as sr
 from typing import Optional
@@ -18,7 +18,7 @@ from langdetect import detect
 
 load_dotenv()
 
-app = FastAPI(title="Global Human-Brain AI - Production Ready")
+app = FastAPI(title="Global Human-Brain AI - Ultra Fast")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,11 +32,12 @@ supabase: Client = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_
 
 os.makedirs("audio_files", exist_ok=True)
 
-# 1. Zero-Error Multi-Model Fallback List (कभी Busy या Error नहीं देगा)
+# सबसे तेज़ और सबसे ज़्यादा काम करने वाले मॉडल सबसे पहले
 MODELS_PRIORITY = [
-    "gemini-3.8-flash",       # सबसे स्मार्ट और Vision/JSON के लिए बेस्ट
-    "gemini-3.5-flash-lite",  # अल्ट्रा-फास्ट और हाई-कैपेसिटी बैकअप
-    "gemini-helium"           # पावरफुल जनरल इंटेलिजेंस बैकअप
+    "gemini-3.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+    "gemini-helium"
 ]
 
 VOICE_MAP = {
@@ -47,90 +48,95 @@ VOICE_MAP = {
     "bn": "bn-IN-TanishaaNeural",
 }
 
-def generate_safe_response(contents, is_json: bool = False) -> str:
-    """अगर एक मॉडल बिज़ी हो या एरर दे, तो तुरंत अगले मॉडल पर स्विच करता है"""
+def _call_gemini_sync(model_name: str, contents, is_json: bool):
     config = {"response_mime_type": "application/json"} if is_json else {}
-    
+    res = gemini_client.models.generate_content(
+        model=model_name,
+        contents=contents,
+        config=config
+    )
+    return res.text if res and res.text else None
+
+async def generate_super_fast(contents, is_json: bool = False) -> str:
+    """हर मॉडल को अधिकतम 6 सेकंड देता है—अगर अटका तो तुरंत अगले मॉडल पर जाता है"""
     for model_name in MODELS_PRIORITY:
         try:
-            response = gemini_client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=config
+            text = await asyncio.wait_for(
+                asyncio.to_thread(_call_gemini_sync, model_name, contents, is_json),
+                timeout=6.0
             )
-            if response and response.text:
-                return response.text
+            if text:
+                return text
         except Exception as e:
-            print(f"[Failover] {model_name} busy/failed: {e}")
-            time.sleep(0.4)
+            print(f"[Fast-Skip] {model_name} skipped: {e}")
             continue
 
+    fallback = "Namaste! Main aapki baat sun raha hoon, bataiye main aapki kya madad kar sakta hoon?"
     if is_json:
-        return json.dumps({
-            "reply": "Network thoda slow tha, par main aapki baat sun raha hoon! Bataiye main aapki kya madad kar sakta hoon?",
-            "name": "NONE",
-            "info": "NONE",
-            "task": "NONE",
-            "due_time": "Jaldi"
-        })
-    return "Namaste! Main aapki madad ke liye taiyar hoon, bataiye kya kaam hai?"
+        return json.dumps({"reply": fallback, "name": "NONE", "info": "NONE", "task": "NONE", "due_time": "Jaldi"})
+    return fallback
 
-def speech_to_text(audio_path: str) -> str:
-    wav_path = audio_path + ".wav"
+def _web_search_sync(query: str) -> str:
     try:
-        AudioSegment.from_file(audio_path).export(wav_path, format="wav")
-        recognizer = sr.Recognizer()
-        with sr.AudioFile(wav_path) as source:
-            audio_data = recognizer.record(source)
-            text = recognizer.recognize_google(audio_data, language="hi-IN")
-    except Exception:
-        text = ""
-    finally:
-        if os.path.exists(wav_path):
-            os.remove(wav_path)
-    return text
-
-def web_search(query: str) -> str:
-    try:
-        results = DDGS().text(query, max_results=3)
+        with DDGS(timeout=3) as ddgs:
+            results = list(ddgs.text(query, max_results=2))
         if not results:
-            return "Koi taaza web result nahi mila."
+            return "No results."
         return "\n".join([f"- {r['title']}: {r['body']}" for r in results])
     except Exception:
-        return "Web search abhi available nahi hai."
+        return "Web search skipped."
 
-def get_or_create_user(user_id: str) -> str:
+def _get_user_and_history_sync(user_id: str):
+    identity = "Dost"
+    history = "Koi purani baat nahi."
     try:
-        res = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute()
-        if res.data:
-            user = res.data[0]
-            return f"Naam: {user.get('name', 'Dost')}, Jaankari: {user.get('details', 'Kuch nahi')}"
-        supabase.table("user_profiles").insert({"user_id": user_id, "name": "Dost", "details": ""}).execute()
-        return "Bilkul Naya User"
+        u_res = supabase.table("user_profiles").select("*").eq("user_id", user_id).execute()
+        if u_res.data:
+            u = u_res.data[0]
+            identity = f"Naam: {u.get('name', 'Dost')}, Jaankari: {u.get('details', '')}"
+        else:
+            supabase.table("user_profiles").insert({"user_id": user_id, "name": "Dost", "details": ""}).execute()
     except Exception:
-        return "Dost"
+        pass
 
-def get_recent_history(user_id: str, limit: int = 8) -> str:
     try:
-        res = supabase.table("chat_history").select("role, message").eq("user_id", user_id).order("created_at", desc=True).limit(limit).execute()
-        if not res.data:
-            return "Koi purani baat nahi hai."
-        messages = res.data[::-1]
-        return "\n".join([f"{m['role']}: {m['message']}" for m in messages])
+        h_res = supabase.table("chat_history").select("role, message").eq("user_id", user_id).order("created_at", desc=True).limit(6).execute()
+        if h_res.data:
+            history = "\n".join([f"{m['role']}: {m['message']}" for m in h_res.data[::-1]])
     except Exception:
-        return "Koi purani baat nahi hai."
+        pass
 
-def save_chat_message(user_id: str, role: str, message: str):
+    return identity, history
+
+def _save_all_db_sync(user_id: str, user_text: str, reply_text: str, ai_data: dict):
+    """यह बैकग्राउंड में सेव होगा ताकि यूजर को रिप्लाई के लिए इंतज़ार न करना पड़े"""
     try:
-        supabase.table("chat_history").insert({
-            "user_id": user_id,
-            "role": role,
-            "message": message
-        }).execute()
+        updates = {}
+        if ai_data.get("name") and ai_data["name"] != "NONE":
+            updates["name"] = ai_data["name"]
+        if ai_data.get("info") and ai_data["info"] != "NONE":
+            existing = supabase.table("user_profiles").select("details").eq("user_id", user_id).execute().data
+            old_info = existing[0].get("details", "") if existing else ""
+            updates["details"] = f"{old_info}, {ai_data['info']}".strip(", ")
+        if updates:
+            supabase.table("user_profiles").update(updates).eq("user_id", user_id).execute()
+
+        if ai_data.get("task") and ai_data["task"] != "NONE":
+            supabase.table("reminders").insert({
+                "user_id": user_id,
+                "task": ai_data["task"],
+                "due_time": ai_data.get("due_time", "Jaldi"),
+                "is_done": False
+            }).execute()
+
+        supabase.table("chat_history").insert([
+            {"user_id": user_id, "role": "user", "message": user_text},
+            {"user_id": user_id, "role": "assistant", "message": reply_text}
+        ]).execute()
     except Exception as e:
-        print(f"History save error: {e}")
+        print(f"Background DB save error: {e}")
 
-async def text_to_speech(text: str) -> str:
+async def text_to_speech(text: str) -> Optional[str]:
     try:
         lang = detect(text)
     except Exception:
@@ -144,45 +150,37 @@ async def text_to_speech(text: str) -> str:
 
 @app.get("/ping")
 def keep_alive():
-    """Render server ko sone se bachane ke liye"""
-    return {"status": "Global Human-Brain AI is active 24x7!"}
+    return {"status": "Ultra-Fast Brain Active!"}
 
 @app.get("/audio/{filename}")
 async def get_audio(filename: str):
     file_path = f"audio_files/{filename}"
     if os.path.exists(file_path):
         return FileResponse(file_path, media_type="audio/mpeg")
-    return {"error": "Audio file not found"}
+    return {"error": "Audio not found"}
 
 @app.get("/checkin/{user_id}")
 async def proactive_checkin(user_id: str):
-    """App khulte hi AI user ka haal-chaal aur pending reminders yaad dilayega"""
     try:
-        identity = get_or_create_user(user_id)
-        rems = supabase.table("reminders").select("*").eq("user_id", user_id).eq("is_done", False).execute().data
-        rem_text = ", ".join([f"{r['task']} ({r['due_time']})" for r in rems]) if rems else "Koi pending reminder nahi hai"
+        identity, _ = await asyncio.to_thread(_get_user_and_history_sync, user_id)
+        rems_res = await asyncio.to_thread(
+            lambda: supabase.table("reminders").select("*").eq("user_id", user_id).eq("is_done", False).execute().data
+        )
+        rem_text = ", ".join([f"{r['task']} ({r['due_time']})" for r in rems_res]) if rems_res else "Koi pending reminder nahi"
 
-        prompt = f"""
-        Tum 'Global Human-Brain AI' ho—ek caring aur proactive personal AI. User ne abhi app khola hai.
-        User Profile: {identity}
-        Pending Reminders: {rem_text}
+        prompt = f"Tum caring personal AI ho. Profile: {identity}. Reminders: {rem_text}. User ko unke naam se 2 line mein friendly welcome do aur reminder ho toh yaad dilao."
+        greeting = await generate_super_fast(prompt, is_json=False)
         
-        User ko unke naam se chhota, friendly welcome message do (2-3 lines mein). Agar koi pending reminder hai toh pyaar se yaad dilao, warna unka haal-chaal poochho.
-        """
-        greeting = generate_safe_response(prompt)
-        audio_path = await text_to_speech(greeting)
-        
-        return {
-            "greeting": greeting,
-            "reminders": rems,
-            "audio_url": f"/{audio_path}"
-        }
-    except Exception as e:
-        return {
-            "greeting": "Namaste! Bataiye aaj main aapki kya madad kar sakta hoon?",
-            "reminders": [],
-            "error": str(e)
-        }
+        audio_url = None
+        try:
+            audio_file = await asyncio.wait_for(text_to_speech(greeting), timeout=4.0)
+            audio_url = f"/{audio_file}"
+        except Exception:
+            pass
+
+        return {"greeting": greeting, "reminders": rems_res or [], "audio_url": audio_url}
+    except Exception:
+        return {"greeting": "Namaste! Bataiye aaj main aapki kya madad kar sakta hoon?", "reminders": []}
 
 @app.post("/chat")
 async def unified_brain_chat(
@@ -192,58 +190,46 @@ async def unified_brain_chat(
     audio: Optional[UploadFile] = File(None),
     image: Optional[UploadFile] = File(None)
 ):
-    """Main All-in-One Brain: Text + Voice + Vision + Memory + Web Search"""
     try:
-        # 1. Agar Mic se audio aaya hai toh text mein badlein
-        if audio:
-            temp_audio = f"audio_files/{uuid.uuid4()}_{audio.filename}"
-            with open(temp_audio, "wb") as f:
-                f.write(await audio.read())
-            spoken = speech_to_text(temp_audio)
-            if spoken:
-                message = spoken
-            if os.path.exists(temp_audio):
-                os.remove(temp_audio)
-
         if not message and not image:
-            return {"reply": "Kripya kuch likhein, bolein ya koi photo bhejein."}
+            return {"reply": "Kripya kuch likhein ya photo bhejein."}
 
-        user_text = message or "Is photo ko dhyaan se dekho aur batao ismein kya hai."
+        user_text = message or "Is photo ko dekho aur batao ismein kya hai."
 
-        # 2. User Profile, Pichli Chat History aur Live Web Search ikattha karein
-        identity = get_or_create_user(user_id)
-        history = get_recent_history(user_id)
-        search_context = web_search(user_text) if use_search else "Web search off hai."
+        # 1. Database aur Web Search ko PARALLEL (ek saath) chalayein (max 3.5 sec)
+        db_task = asyncio.to_thread(_get_user_and_history_sync, user_id)
+        search_task = asyncio.to_thread(_web_search_sync, user_text) if use_search else asyncio.sleep(0, result="Off")
 
-        # 3. Ek hi AI call mein Jawab + Memory Extraction (2x Fast)
+        (identity, history), search_context = await asyncio.wait_for(
+            asyncio.gather(db_task, search_task),
+            timeout=4.0
+        )
+
+        # 2. AI Prompt
         system_prompt = f"""
-        Tum 'Global Human-Brain AI' ho—ek बेहद समझदार, caring aur insaanon jaisa sochne wala personal AI.
-        User Profile: {identity}
-        Recent Conversation:
-        {history}
-        Live Web Search Info: {search_context}
+        Tum 'Global Human-Brain AI' ho—insaanon jaisa samajhdar aur caring personal AI.
+        Profile: {identity}
+        History: {history}
+        Web Info: {search_context}
+        User: "{user_text}"
 
-        User ne abhi kaha: "{user_text}"
-
-        Apna jawab sirf valid JSON format mein do:
+        Sirf JSON mein jawab do:
         {{
-            "reply": "User ko dene wala natural aur helpful jawab (Hinglish/Hindi/English jisme user ne baat ki ho)",
-            "name": "Agar user ne naya naam bataya ho toh likho, warna NONE",
-            "info": "Agar user ne apne baare mein koi nayi baat (shehar, kaam, pasand) batayi ho toh likho, warna NONE",
-            "task": "Agar user ne koi reminder/kaam yaad rakhne ko kaha ho toh likho, warna NONE",
-            "due_time": "Reminder ka samay ya 'Jaldi'"
+            "reply": "Natural helpful jawab (Hinglish/Hindi/English jisme user ne baat ki ho)",
+            "name": "Naya naam bataya ho toh likho warna NONE",
+            "info": "Koi nayi personal jaankari batayi ho toh likho warna NONE",
+            "task": "Koi reminder/kaam kaha ho toh likho warna NONE",
+            "due_time": "Samay ya 'Jaldi'"
         }}
         """
 
         contents = [system_prompt]
-
-        # 4. Vision Support: Agar user ne photo bheji hai
         if image:
             img_bytes = await image.read()
             contents.append(types.Part.from_bytes(data=img_bytes, mime_type=image.content_type))
 
-        raw_json = generate_safe_response(contents, is_json=True)
-        
+        # 3. Super-fast AI Response
+        raw_json = await generate_super_fast(contents, is_json=True)
         try:
             ai_data = json.loads(raw_json)
         except Exception:
@@ -251,47 +237,26 @@ async def unified_brain_chat(
 
         reply_text = ai_data.get("reply", "Main samajh gaya, bataiye aage kya karna hai?")
 
-        # 5. Profile, Reminders aur Chat History Supabase mein update karein
+        # 4. Database mein save karne ka kaam BACKGROUND mein chhod dein (0 sec wait!)
+        asyncio.create_task(asyncio.to_thread(_save_all_db_sync, user_id, user_text, reply_text, ai_data))
+
+        # 5. Voice TTS (max 3.5 second wait, warna bina audio ke turant text bhej dega)
+        audio_url = None
         try:
-            updates = {}
-            if ai_data.get("name") and ai_data["name"] != "NONE":
-                updates["name"] = ai_data["name"]
-            if ai_data.get("info") and ai_data["info"] != "NONE":
-                existing = supabase.table("user_profiles").select("details").eq("user_id", user_id).execute().data
-                old_info = existing[0].get("details", "") if existing else ""
-                updates["details"] = f"{old_info}, {ai_data['info']}".strip(", ")
-            if updates:
-                supabase.table("user_profiles").update(updates).eq("user_id", user_id).execute()
-
-            if ai_data.get("task") and ai_data["task"] != "NONE":
-                supabase.table("reminders").insert({
-                    "user_id": user_id,
-                    "task": ai_data["task"],
-                    "due_time": ai_data.get("due_time", "Jaldi"),
-                    "is_done": False
-                }).execute()
-        except Exception as db_err:
-            print(f"DB Update Error: {db_err}")
-
-        save_chat_message(user_id, "user", user_text)
-        save_chat_message(user_id, "assistant", reply_text)
-
-        # 6. Jawab ki Voice (MP3) banayein
-        audio_file = await text_to_speech(reply_text)
+            audio_file = await asyncio.wait_for(text_to_speech(reply_text), timeout=3.5)
+            audio_url = f"/{audio_file}"
+        except Exception:
+            pass
 
         return {
             "user_text": user_text,
             "reply": reply_text,
-            "audio_url": f"/{audio_file}"
+            "audio_url": audio_url
         }
 
     except Exception as e:
-        print(f"Critical Chat Error: {e}")
-        return {
-            "reply": "Main aapki baat samajh raha hoon, ek chhota sa technical glitch aaya tha. Kripya dobara poochhein!"
-        }
-
-# --- FRONTEND (HTML) और SERVER START ---
+        print(f"Chat Error: {e}")
+        return {"reply": "Main aapki baat sun raha hoon! Ek chhota sa network delay aaya tha, kripya dobara bhejein."}
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_frontend():
